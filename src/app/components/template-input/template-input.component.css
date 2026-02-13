@@ -1,0 +1,91 @@
+.template-input-wrapper {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 12px 16px;
+  background: #fff;
+  border: 1px solid #d9d9d9;
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+  transition: border-color 0.2s;
+}
+
+:host.has-error .template-input-wrapper {
+  border-color: #ff4d4f;
+  box-shadow: 0 0 0 2px rgba(255, 77, 79, 0.1);
+}
+
+.editor-container {
+  flex: 1;
+  position: relative;
+}
+
+.editor {
+  min-height: 36px;
+  max-height: 200px;
+  overflow-y: auto;
+  outline: none;
+  line-height: 1.6;
+  padding: 4px 0;
+  user-select: text;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 24px;
+}
+
+/* Placeholder */
+.editor:empty::before {
+  content: attr(data-placeholder);
+  color: #bfbfbf;
+  pointer-events: none;
+  font-size: 24px;
+}
+
+/* Style for regular text spans inside the editor */
+:host ::ng-deep .editor span {
+  user-select: text;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 24px;
+}
+
+/* Field Dropdown */
+.field-dropdown {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  min-width: 180px;
+  max-height: 200px;
+  overflow-y: auto;
+  background: #fff;
+  border: 1px solid #e8e8e8;
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+  z-index: 1000;
+  padding: 4px 0;
+}
+
+.field-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  cursor: pointer;
+  transition: background 0.15s;
+  font-size: 14px;
+}
+
+.field-item:hover,
+.field-item.active {
+  background: #f6ffed;
+}
+
+.field-icon {
+  font-size: 16px;
+  color: #52c41a;
+}
+
+.field-name {
+  font-size: 14px;
+  color: #333;
+}

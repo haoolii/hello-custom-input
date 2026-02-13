@@ -1,0 +1,34 @@
+<div class="template-input-wrapper">
+  <div class="editor-container">
+    <div
+      #editor
+      class="editor"
+      contenteditable="true"
+      (input)="onInput()"
+      (keydown)="onKeydown($event)"
+      (focus)="onFocus()"
+      (paste)="onPaste($event)"
+      data-placeholder="輸入模板，用 [ 插入欄位..."
+    ></div>
+
+    <!-- Field Dropdown -->
+    <div
+      class="field-dropdown"
+      *ngIf="showDropdown"
+      [style.bottom.px]="- dropdownTop"
+      [style.left.px]="dropdownLeft"
+    >
+      <div
+        class="field-item"
+        *ngFor="let field of filteredFields; let i = index"
+        [class.active]="i === activeIndex"
+        (mousedown)="$event.preventDefault()"
+        (click)="selectField(field)"
+        (mouseenter)="activeIndex = i"
+      >
+        <span nz-icon nzType="field-string" nzTheme="outline" class="field-icon"></span>
+        <span class="field-name">{{ field }}</span>
+      </div>
+    </div>
+  </div>
+</div>
