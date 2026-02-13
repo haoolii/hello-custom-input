@@ -8,7 +8,7 @@
       (keydown)="onKeydown($event)"
       (focus)="onFocus()"
       (paste)="onPaste($event)"
-      data-placeholder="輸入模板，用 [ 插入欄位..."
+      [attr.data-placeholder]="placeholder"
     ></div>
 
     <!-- Field Dropdown -->

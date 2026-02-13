@@ -1,21 +1,12 @@
 <div class="app-container">
-  <h2>Template Builder</h2>
+  <div class="header-row">
+    <h2>Template Builder</h2>
+    <button nz-button nzType="primary" (click)="openSettings()">設定</button>
+  </div>
 
-  <section class="api-section">
-    <label class="section-label">模擬 API 回傳值</label>
-    <div class="api-row">
-      <input nz-input [(ngModel)]="apiInput" placeholder="例如：這個標題是 [title] 描述是 [description]" />
-      <button nz-button nzType="default" (click)="loadFromApi()">載入</button>
-    </div>
-  </section>
-
-  <section class="template-section">
-    <label class="section-label">模板設定 <span class="hint">（輸入 [ 插入欄位）</span></label>
-    <app-template-input #templateInput [fields]="fields" (templateChange)="onTemplateChange($event)" (invalidFieldsChange)="onInvalidFieldsChange($event)" />
-    <div class="error-message" *ngIf="invalidFields.length">
-      欄位不存在：<span *ngFor="let f of invalidFields; let last = last">[{{ f }}]<span *ngIf="!last">、</span></span>
-    </div>
-    <pre class="debug-output" *ngIf="templateValue">{{ templateValue }}</pre>
+  <section class="info-section" *ngIf="settings.title || settings.template">
+    <div class="info-item"><span class="info-label">標題：</span>{{ settings.title }}</div>
+    <div class="info-item"><span class="info-label">模板：</span>{{ settings.template }}</div>
   </section>
 
   <section class="table-section">
@@ -38,3 +29,12 @@
     </nz-table>
   </section>
 </div>
+
+<app-settings-modal
+  [(visible)]="settingsVisible"
+  [fields]="fields"
+  [startSymbol]="startSymbol"
+  [endSymbol]="endSymbol"
+  [initialValue]="settings"
+  (save)="onSettingsSave($event)"
+/>

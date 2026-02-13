@@ -29,12 +29,18 @@ export class TemplateInputComponent implements OnDestroy {
   @ViewChild('editor', { static: true }) editorRef!: ElementRef<HTMLDivElement>;
 
   @Input() fields: string[] = [];
+  @Input() startSymbol = '[';
+  @Input() endSymbol = ']';
   @Output() templateChange = new EventEmitter<string>();
   @Output() invalidFieldsChange = new EventEmitter<string[]>();
 
   @HostBinding('class.has-error')
   get hasError(): boolean {
     return this.invalidFields.length > 0;
+  }
+
+  get placeholder(): string {
+    return `輸入模板，用 ${this.startSymbol} 插入欄位...`;
   }
 
   invalidFields: string[] = [];
@@ -63,13 +69,13 @@ export class TemplateInputComponent implements OnDestroy {
 
   serialize(): string {
     return this.extractTemplate()
-      .map((p) => (p.type === 'field' ? `[${p.name}]` : p.value))
+      .map((p) => (p.type === 'field' ? `${this.startSymbol}${p.name}${this.endSymbol}` : p.value))
       .join('');
   }
 
   resolve(data: Record<string, string>): string {
     return this.extractTemplate()
-      .map((p) => (p.type === 'field' ? (data[p.name] ?? `[${p.name}]`) : p.value))
+      .map((p) => (p.type === 'field' ? (data[p.name] ?? `${this.startSymbol}${p.name}${this.endSymbol}`) : p.value))
       .join('');
   }
 
@@ -78,7 +84,7 @@ export class TemplateInputComponent implements OnDestroy {
     editor.innerHTML = '';
     this.destroyAllFieldRefs();
 
-    const regex = /\[([^\]]+)\]/g;
+    const regex = this.buildFieldRegex();
     let lastIndex = 0;
     let match: RegExpExecArray | null;
 
@@ -118,10 +124,12 @@ export class TemplateInputComponent implements OnDestroy {
       case 'ArrowDown':
         event.preventDefault();
         this.activeIndex = (this.activeIndex + 1) % this.filteredFields.length;
+        this.scrollActiveIntoView();
         break;
       case 'ArrowUp':
         event.preventDefault();
         this.activeIndex = (this.activeIndex - 1 + this.filteredFields.length) % this.filteredFields.length;
+        this.scrollActiveIntoView();
         break;
       case 'Enter':
       case 'Tab':
@@ -158,7 +166,7 @@ export class TemplateInputComponent implements OnDestroy {
     if (textNode.nodeType !== Node.TEXT_NODE) return;
 
     const text = textNode.textContent || '';
-    const before = text.substring(0, this.anchorOffset - 1);
+    const before = text.substring(0, this.anchorOffset - this.startSymbol.length);
     const after = text.substring(this.anchorOffset + this.fieldQuery.length);
 
     const fieldEl = this.createFieldElement(fieldName);
@@ -180,17 +188,22 @@ export class TemplateInputComponent implements OnDestroy {
 
     const text = node.textContent || '';
     const cursorPos = range.startOffset;
+    const endLen = this.endSymbol.length;
+    const startLen = this.startSymbol.length;
 
-    if (cursorPos === 0 || text[cursorPos - 1] !== ']') return false;
+    // Check if text before cursor ends with endSymbol
+    if (cursorPos < endLen || text.substring(cursorPos - endLen, cursorPos) !== this.endSymbol) return false;
 
-    let bracketStart = -1;
-    for (let i = cursorPos - 2; i >= 0; i--) {
-      if (text[i] === '[') { bracketStart = i; break; }
-      if (text[i] === ']') return false;
-    }
+    // Search backward for startSymbol
+    const searchArea = text.substring(0, cursorPos - endLen);
+    const bracketStart = searchArea.lastIndexOf(this.startSymbol);
     if (bracketStart === -1) return false;
 
-    const fieldName = text.substring(bracketStart + 1, cursorPos - 1);
+    // Check no endSymbol between startSymbol and current endSymbol
+    const between = text.substring(bracketStart + startLen, cursorPos - endLen);
+    if (between.includes(this.endSymbol)) return false;
+
+    const fieldName = between;
     if (!this.fields.includes(fieldName)) return false;
 
     const before = text.substring(0, bracketStart);
@@ -217,21 +230,26 @@ export class TemplateInputComponent implements OnDestroy {
     const text = node.textContent || '';
     const cursorPos = range.startOffset;
 
-    let bracketIndex = -1;
-    for (let i = cursorPos - 1; i >= 0; i--) {
-      if (text[i] === '[') { bracketIndex = i; break; }
-      if (text[i] === ']' || text[i] === '\n') break;
-    }
+    // Search backward for startSymbol
+    const textBeforeCursor = text.substring(0, cursorPos);
+    const bracketIndex = textBeforeCursor.lastIndexOf(this.startSymbol);
 
     if (bracketIndex === -1) {
       this.closeDropdown();
       return;
     }
 
-    const query = text.substring(bracketIndex + 1, cursorPos).toLowerCase();
-    this.fieldQuery = query;
+    // Check no endSymbol or newline between startSymbol and cursor
+    const between = text.substring(bracketIndex + this.startSymbol.length, cursorPos);
+    if (between.includes(this.endSymbol) || between.includes('\n')) {
+      this.closeDropdown();
+      return;
+    }
+
+    const query = between.toLowerCase();
+    this.fieldQuery = between;
     this.anchorNode = node;
-    this.anchorOffset = bracketIndex + 1;
+    this.anchorOffset = bracketIndex + this.startSymbol.length;
 
     this.filteredFields = this.fields.filter((f) => f.toLowerCase().includes(query));
 
@@ -261,6 +279,14 @@ export class TemplateInputComponent implements OnDestroy {
     this.dropdownLeft = rect.left - editorRect.left;
   }
 
+  private scrollActiveIntoView(): void {
+    setTimeout(() => {
+      const dropdown = this.editorEl.parentElement?.querySelector('.field-dropdown');
+      const active = dropdown?.querySelector('.field-item.active') as HTMLElement | null;
+      active?.scrollIntoView({ block: 'nearest' });
+    });
+  }
+
   private closeDropdown(): void {
     this.showDropdown = false;
     this.fieldQuery = '';
@@ -273,11 +299,6 @@ export class TemplateInputComponent implements OnDestroy {
     return this.editorRef.nativeElement;
   }
 
-  /**
-   * Core DOM operation: replace a text node's bracket content with a field element.
-   * Handles both cases where the text node is a direct child of the editor
-   * or nested inside a <span>.
-   */
   private spliceFieldIntoEditor(textNode: Node, before: string, after: string, fieldEl: HTMLElement): void {
     const editor = this.editorEl;
     const parent = textNode.parentNode!;
@@ -309,6 +330,8 @@ export class TemplateInputComponent implements OnDestroy {
       elementInjector: this.injector,
     });
     compRef.instance.fieldName = fieldName;
+    compRef.instance.startSymbol = this.startSymbol;
+    compRef.instance.endSymbol = this.endSymbol;
     this.appRef.attachView(compRef.hostView);
     compRef.changeDetectorRef.detectChanges();
     this.fieldComponentRefs.push(compRef);
@@ -378,7 +401,7 @@ export class TemplateInputComponent implements OnDestroy {
 
   private detectInvalidFields(): string[] {
     const invalid: string[] = [];
-    const regex = /\[([^\]]+)\]/g;
+    const regex = this.buildFieldRegex();
     for (const part of this.extractTemplate()) {
       if (part.type !== 'text') continue;
       let match: RegExpExecArray | null;
@@ -388,6 +411,16 @@ export class TemplateInputComponent implements OnDestroy {
       regex.lastIndex = 0;
     }
     return invalid;
+  }
+
+  private buildFieldRegex(): RegExp {
+    const start = this.escapeRegex(this.startSymbol);
+    const end = this.escapeRegex(this.endSymbol);
+    return new RegExp(start + '(.+?)' + end, 'g');
+  }
+
+  private escapeRegex(str: string): string {
+    return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
 
   private destroyAllFieldRefs(): void {

@@ -5,7 +5,7 @@ import { NzTagModule } from 'ng-zorro-antd/tag';
   selector: 'app-field-tag',
   standalone: true,
   imports: [NzTagModule],
-  template: `<nz-tag nzColor="green" contenteditable="false">[{{ fieldName }}]</nz-tag>`,
+  template: `<nz-tag nzColor="green" contenteditable="false">{{ startSymbol }}{{ fieldName }}{{ endSymbol }}</nz-tag>`,
   styles: [`
     :host {
       display: inline;
@@ -22,4 +22,6 @@ import { NzTagModule } from 'ng-zorro-antd/tag';
 })
 export class FieldTagComponent {
   @Input({ required: true }) fieldName!: string;
+  @Input() startSymbol = '[';
+  @Input() endSymbol = ']';
 }

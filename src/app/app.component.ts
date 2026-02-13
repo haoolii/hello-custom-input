@@ -1,23 +1,21 @@
-import { Component, ViewChild } from '@angular/core';
+import { Component } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { FormsModule } from '@angular/forms';
 import { NzTableModule } from 'ng-zorro-antd/table';
 import { NzButtonModule } from 'ng-zorro-antd/button';
-import { NzInputModule } from 'ng-zorro-antd/input';
-import { TemplateInputComponent } from './components/template-input/template-input.component';
+import { SettingsModalComponent, SettingsFormValue } from './components/settings-modal/settings-modal.component';
 import { CaseItem } from './models/template.model';
 
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [CommonModule, FormsModule, NzTableModule, NzButtonModule, NzInputModule, TemplateInputComponent],
+  imports: [CommonModule, NzTableModule, NzButtonModule, SettingsModalComponent],
   templateUrl: './app.component.html',
   styleUrl: './app.component.css',
 })
 export class AppComponent {
-  @ViewChild('templateInput') templateInput!: TemplateInputComponent;
-
   fields = ['title', 'description', 'author', 'status', 'priority', 'category', 'dueDate', 'assignee'];
+  startSymbol = '{';
+  endSymbol = '}';
 
   cases: CaseItem[] = [
     { title: 'Hello World', description: '第一支程式', author: 'Alice', status: '已完成', priority: '低', category: '教學', dueDate: '2026-01-15', assignee: 'Bob' },
@@ -27,27 +25,32 @@ export class AppComponent {
     { title: 'E2E 測試', description: '端到端自動化測試', author: 'Eva', status: '未開始', priority: '中', category: '測試', dueDate: '2026-05-01', assignee: 'David' },
   ];
 
-  templateValue = '';
-  invalidFields: string[] = [];
-  apiInput = '[assignee] 你好，任務 [title]（[priority]）預計 [dueDate] 完成，請確認';
+  settingsVisible = false;
+  settings: SettingsFormValue = { title: '', template: '' };
 
   get displayedColumns(): string[] {
     return this.fields;
   }
 
-  onTemplateChange(value: string): void {
-    this.templateValue = value;
+  openSettings(): void {
+    this.settingsVisible = true;
   }
 
-  onInvalidFieldsChange(fields: string[]): void {
-    this.invalidFields = fields;
-  }
-
-  loadFromApi(): void {
-    this.templateInput.setValue(this.apiInput);
+  onSettingsSave(value: SettingsFormValue): void {
+    this.settings = value;
   }
 
   apply(item: CaseItem): void {
-    alert(this.templateInput.resolve(item));
+    if (!this.settings.template) {
+      alert('請先設定模板');
+      return;
+    }
+    const start = this.startSymbol.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const end = this.endSymbol.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const regex = new RegExp(start + '(.+?)' + end, 'g');
+    const result = this.settings.template.replace(regex, (match, fieldName) => {
+      return item[fieldName] ?? match;
+    });
+    alert(`【${this.settings.title}】\n${result}`);
   }
 }
