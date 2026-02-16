@@ -1,14 +1,18 @@
-import { Component } from '@angular/core';
+import { Component, ViewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { FormsModule } from '@angular/forms';
 import { NzTableModule } from 'ng-zorro-antd/table';
 import { NzButtonModule } from 'ng-zorro-antd/button';
+import { NzInputModule } from 'ng-zorro-antd/input';
 import { SettingsModalComponent, SettingsFormValue } from './components/settings-modal/settings-modal.component';
+import { TemplateInputComponent } from './components/template-input/template-input.component';
+import { TemplateInputSimpleComponent } from './components/template-input-simple/template-input-simple.component';
 import { CaseItem } from './models/template.model';
 
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [CommonModule, NzTableModule, NzButtonModule, SettingsModalComponent],
+  imports: [CommonModule, FormsModule, NzTableModule, NzButtonModule, NzInputModule, SettingsModalComponent, TemplateInputComponent, TemplateInputSimpleComponent],
   templateUrl: './app.component.html',
   styleUrl: './app.component.css',
 })
@@ -27,6 +31,30 @@ export class AppComponent {
 
   settingsVisible = false;
   settings: SettingsFormValue = { title: '', template: '' };
+
+  // --- Simulator ---
+  @ViewChild('simulatorInput') simulatorInput!: TemplateInputComponent;
+  @ViewChild('simulatorSimpleInput') simulatorSimpleInput!: TemplateInputSimpleComponent;
+  simulatorRawValue = '你好 {title}，作者是 {author}，狀態：{status}';
+  simulatorOutput = '';
+  simpleSimulatorRawValue = '你好 {title}，作者是 {author}，狀態：{status}';
+  simpleSimulatorOutput = '';
+
+  simulateSetValue(): void {
+    this.simulatorInput.setValue(this.simulatorRawValue);
+  }
+
+  onSimulatorTemplateChange(value: string): void {
+    this.simulatorOutput = value;
+  }
+
+  simpleSimulateSetValue(): void {
+    this.simulatorSimpleInput.setValue(this.simpleSimulatorRawValue);
+  }
+
+  onSimpleSimulatorTemplateChange(value: string): void {
+    this.simpleSimulatorOutput = value;
+  }
 
   get displayedColumns(): string[] {
     return this.fields;

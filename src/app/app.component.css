@@ -43,6 +43,43 @@ h2 {
   color: #888;
 }
 
+.simulator-section {
+  margin-bottom: 24px;
+  padding: 16px;
+  background: #f0f5ff;
+  border: 1px solid #adc6ff;
+  border-radius: 8px;
+}
+
+.simulator-input-row {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.simulator-input-row input {
+  flex: 1;
+}
+
+.simulator-editor {
+  margin-bottom: 12px;
+}
+
+.simulator-output {
+  font-size: 14px;
+  color: #333;
+  padding: 8px 12px;
+  background: #fff;
+  border: 1px solid #e8e8e8;
+  border-radius: 6px;
+  word-break: break-all;
+}
+
+.simulator-section.simple {
+  background: #f6ffed;
+  border-color: #b7eb8f;
+}
+
 .table-section {
   margin-bottom: 32px;
 }

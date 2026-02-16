@@ -3,20 +3,23 @@ import {
   ElementRef,
   ViewChild,
   OnDestroy,
+  AfterViewInit,
   Input,
   Output,
   EventEmitter,
-  ComponentRef,
   Injector,
   ApplicationRef,
   HostBinding,
   ChangeDetectorRef,
-  createComponent,
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { NzIconModule } from 'ng-zorro-antd/icon';
-import { FieldTagComponent } from '../field-tag/field-tag.component';
 import { TemplatePart } from '../../models/template.model';
+import { getCaretContext, setCursorAt, placeCursorAfterField } from './selection.utils';
+import { walkNodes, serializeParts, resolveParts, detectInvalidFields, buildFieldRegex } from './template-parser.utils';
+import { wrapBareTextNodes, appendTextSpan } from './editor-dom.utils';
+import { parseBracketContext, parseCompletedField } from './field-detector.utils';
+import { FieldRefManager } from './field-ref-manager';
 
 @Component({
   selector: 'app-template-input',
@@ -25,7 +28,7 @@ import { TemplatePart } from '../../models/template.model';
   templateUrl: './template-input.component.html',
   styleUrl: './template-input.component.css',
 })
-export class TemplateInputComponent implements OnDestroy {
+export class TemplateInputComponent implements AfterViewInit, OnDestroy {
   @ViewChild('editor', { static: true }) editorRef!: ElementRef<HTMLDivElement>;
 
   @Input() fields: string[] = [];
@@ -43,7 +46,10 @@ export class TemplateInputComponent implements OnDestroy {
     return `輸入模板，用 ${this.startSymbol} 插入欄位...`;
   }
 
+  // --- Template state ---
   invalidFields: string[] = [];
+
+  // --- Dropdown state ---
   filteredFields: string[] = [];
   showDropdown = false;
   dropdownTop = 0;
@@ -53,7 +59,11 @@ export class TemplateInputComponent implements OnDestroy {
   private fieldQuery = '';
   private anchorNode: Node | null = null;
   private anchorOffset = 0;
-  private fieldComponentRefs: ComponentRef<FieldTagComponent>[] = [];
+
+  // --- Internal ---
+  private fieldRefManager!: FieldRefManager;
+  private observer!: MutationObserver;
+  private suppressObserver = false;
 
   constructor(
     private injector: Injector,
@@ -61,60 +71,65 @@ export class TemplateInputComponent implements OnDestroy {
     private cdr: ChangeDetectorRef,
   ) {}
 
-  ngOnDestroy(): void {
-    this.fieldComponentRefs.forEach((ref) => ref.destroy());
+  private get editorEl(): HTMLDivElement {
+    return this.editorRef.nativeElement;
   }
 
-  // --------------- Public API ---------------
+  // ===================== Lifecycle =====================
+
+  ngAfterViewInit(): void {
+    this.fieldRefManager = new FieldRefManager(this.injector, this.appRef);
+    this.setupMutationObserver();
+  }
+
+  ngOnDestroy(): void {
+    this.observer.disconnect();
+    this.fieldRefManager.destroyAll();
+  }
+
+  // ===================== Public API =====================
 
   serialize(): string {
-    return this.extractTemplate()
-      .map((p) => (p.type === 'field' ? `${this.startSymbol}${p.name}${this.endSymbol}` : p.value))
-      .join('');
+    return serializeParts(this.extractTemplate(), this.startSymbol, this.endSymbol);
   }
 
   resolve(data: Record<string, string>): string {
-    return this.extractTemplate()
-      .map((p) => (p.type === 'field' ? (data[p.name] ?? `${this.startSymbol}${p.name}${this.endSymbol}`) : p.value))
-      .join('');
-  }
-
-  setValue(template: string): void {
-    const editor = this.editorEl;
-    editor.innerHTML = '';
-    this.destroyAllFieldRefs();
-
-    const regex = this.buildFieldRegex();
-    let lastIndex = 0;
-    let match: RegExpExecArray | null;
-
-    while ((match = regex.exec(template)) !== null) {
-      this.appendText(editor, template.substring(lastIndex, match.index));
-
-      if (this.fields.includes(match[1])) {
-        editor.appendChild(this.createFieldElement(match[1]));
-      } else {
-        this.appendText(editor, match[0]);
-      }
-      lastIndex = regex.lastIndex;
-    }
-
-    this.appendText(editor, template.substring(lastIndex));
-    this.emitTemplate();
+    return resolveParts(this.extractTemplate(), data, this.startSymbol, this.endSymbol);
   }
 
   extractTemplate(): TemplatePart[] {
-    const parts: TemplatePart[] = [];
-    this.walkNodes(this.editorEl, parts);
-    return parts;
+    return walkNodes(this.editorEl);
   }
 
-  // --------------- Template event handlers ---------------
+  setValue(template: string): void {
+    this.withoutObserver(() => {
+      const editor = this.editorEl;
+      editor.innerHTML = '';
+      this.fieldRefManager.destroyAll();
+
+      const regex = buildFieldRegex(this.startSymbol, this.endSymbol);
+      let lastIndex = 0;
+      let match: RegExpExecArray | null;
+
+      while ((match = regex.exec(template)) !== null) {
+        appendTextSpan(editor, template.substring(lastIndex, match.index));
+        if (this.fields.includes(match[1])) {
+          editor.appendChild(this.createFieldEl(match[1]));
+        } else {
+          appendTextSpan(editor, match[0]);
+        }
+        lastIndex = regex.lastIndex;
+      }
+      appendTextSpan(editor, template.substring(lastIndex));
+    });
+    this.emitTemplate();
+  }
+
+  // ===================== Event Handlers =====================
 
   onInput(): void {
-    if (this.autoMapField()) return;
-    this.detectField();
-    this.emitTemplate();
+    if (this.tryAutoMapField()) return;
+    this.updateDropdown();
   }
 
   onKeydown(event: KeyboardEvent): void {
@@ -134,7 +149,7 @@ export class TemplateInputComponent implements OnDestroy {
       case 'Enter':
       case 'Tab':
         event.preventDefault();
-        this.selectField(this.filteredFields[this.activeIndex]);
+        this.insertFieldFromDropdown(this.filteredFields[this.activeIndex]);
         break;
       case 'Escape':
         event.preventDefault();
@@ -145,10 +160,12 @@ export class TemplateInputComponent implements OnDestroy {
 
   onFocus(): void {
     if (!this.editorEl.firstChild) {
-      const span = document.createElement('span');
-      span.appendChild(document.createTextNode(''));
-      this.editorEl.appendChild(span);
-      this.setCursorAt(span.firstChild!, 0);
+      this.withoutObserver(() => {
+        const span = document.createElement('span');
+        span.appendChild(document.createTextNode(''));
+        this.editorEl.appendChild(span);
+        setCursorAt(span.firstChild!, 0);
+      });
     }
   }
 
@@ -158,113 +175,58 @@ export class TemplateInputComponent implements OnDestroy {
     document.execCommand('insertText', false, text);
   }
 
-  selectField(fieldName: string): void {
-    const sel = window.getSelection();
-    if (!sel || !this.anchorNode) return;
+  /** Called from dropdown click. */
+  insertFieldFromDropdown(fieldName: string): void {
+    if (!this.anchorNode || this.anchorNode.nodeType !== Node.TEXT_NODE) return;
 
-    const textNode = this.anchorNode;
-    if (textNode.nodeType !== Node.TEXT_NODE) return;
-
-    const text = textNode.textContent || '';
+    const text = this.anchorNode.textContent || '';
     const before = text.substring(0, this.anchorOffset - this.startSymbol.length);
     const after = text.substring(this.anchorOffset + this.fieldQuery.length);
 
-    const fieldEl = this.createFieldElement(fieldName);
-    this.spliceFieldIntoEditor(textNode, before, after, fieldEl);
-
+    this.insertFieldAtNode(this.anchorNode, before, after, fieldName);
     this.closeDropdown();
-    this.emitTemplate();
   }
 
-  // --------------- Private: field detection & auto-mapping ---------------
+  // ===================== Field Detection =====================
 
-  private autoMapField(): boolean {
-    const sel = window.getSelection();
-    if (!sel || sel.rangeCount === 0) return false;
+  /**
+   * When the user completes `[fieldName]`, auto-convert it to a field tag.
+   * Returns true if a field was mapped.
+   */
+  private tryAutoMapField(): boolean {
+    const caret = getCaretContext();
+    if (!caret) return false;
 
-    const range = sel.getRangeAt(0);
-    const node = range.startContainer;
-    if (node.nodeType !== Node.TEXT_NODE) return false;
+    const ctx = parseCompletedField(caret, this.startSymbol, this.endSymbol, this.fields);
+    if (!ctx) return false;
 
-    const text = node.textContent || '';
-    const cursorPos = range.startOffset;
-    const endLen = this.endSymbol.length;
-    const startLen = this.startSymbol.length;
-
-    // Check if text before cursor ends with endSymbol
-    if (cursorPos < endLen || text.substring(cursorPos - endLen, cursorPos) !== this.endSymbol) return false;
-
-    // Search backward for startSymbol
-    const searchArea = text.substring(0, cursorPos - endLen);
-    const bracketStart = searchArea.lastIndexOf(this.startSymbol);
-    if (bracketStart === -1) return false;
-
-    // Check no endSymbol between startSymbol and current endSymbol
-    const between = text.substring(bracketStart + startLen, cursorPos - endLen);
-    if (between.includes(this.endSymbol)) return false;
-
-    const fieldName = between;
-    if (!this.fields.includes(fieldName)) return false;
-
-    const before = text.substring(0, bracketStart);
-    const after = text.substring(cursorPos);
-    const fieldEl = this.createFieldElement(fieldName);
-
-    this.spliceFieldIntoEditor(node, before, after, fieldEl);
+    this.insertFieldAtNode(ctx.node, ctx.before, ctx.after, ctx.query);
     this.closeDropdown();
-    this.emitTemplate();
     return true;
   }
 
-  private detectField(): void {
-    const sel = window.getSelection();
-    if (!sel || sel.rangeCount === 0) return;
+  /** Detect if user is typing inside `[...` and show/hide dropdown accordingly. */
+  private updateDropdown(): void {
+    const caret = getCaretContext();
+    if (!caret) { this.closeDropdown(); return; }
 
-    const range = sel.getRangeAt(0);
-    const node = range.startContainer;
-    if (node.nodeType !== Node.TEXT_NODE) {
-      this.closeDropdown();
-      return;
-    }
+    const ctx = parseBracketContext(caret, this.startSymbol, this.endSymbol);
+    if (!ctx) { this.closeDropdown(); return; }
 
-    const text = node.textContent || '';
-    const cursorPos = range.startOffset;
+    const filtered = this.fields.filter((f) => f.toLowerCase().includes(ctx.query.toLowerCase()));
+    if (filtered.length === 0) { this.closeDropdown(); return; }
 
-    // Search backward for startSymbol
-    const textBeforeCursor = text.substring(0, cursorPos);
-    const bracketIndex = textBeforeCursor.lastIndexOf(this.startSymbol);
-
-    if (bracketIndex === -1) {
-      this.closeDropdown();
-      return;
-    }
-
-    // Check no endSymbol or newline between startSymbol and cursor
-    const between = text.substring(bracketIndex + this.startSymbol.length, cursorPos);
-    if (between.includes(this.endSymbol) || between.includes('\n')) {
-      this.closeDropdown();
-      return;
-    }
-
-    const query = between.toLowerCase();
-    this.fieldQuery = between;
-    this.anchorNode = node;
-    this.anchorOffset = bracketIndex + this.startSymbol.length;
-
-    this.filteredFields = this.fields.filter((f) => f.toLowerCase().includes(query));
-
-    if (this.filteredFields.length === 0) {
-      this.closeDropdown();
-      return;
-    }
-
+    this.fieldQuery = ctx.query;
+    this.anchorNode = ctx.node;
+    this.anchorOffset = ctx.bracketStart + this.startSymbol.length;
+    this.filteredFields = filtered;
     this.activeIndex = 0;
     this.positionDropdown();
     this.showDropdown = true;
     this.cdr.detectChanges();
   }
 
-  // --------------- Private: dropdown ---------------
+  // ===================== Dropdown Helpers =====================
 
   private positionDropdown(): void {
     const sel = window.getSelection();
@@ -281,8 +243,8 @@ export class TemplateInputComponent implements OnDestroy {
 
   private scrollActiveIntoView(): void {
     setTimeout(() => {
-      const dropdown = this.editorEl.parentElement?.querySelector('.field-dropdown');
-      const active = dropdown?.querySelector('.field-item.active') as HTMLElement | null;
+      const active = this.editorEl.parentElement
+        ?.querySelector('.field-dropdown .field-item.active') as HTMLElement | null;
       active?.scrollIntoView({ block: 'nearest' });
     });
   }
@@ -293,10 +255,15 @@ export class TemplateInputComponent implements OnDestroy {
     this.anchorNode = null;
   }
 
-  // --------------- Private: DOM helpers ---------------
+  // ===================== Field Insertion =====================
 
-  private get editorEl(): HTMLDivElement {
-    return this.editorRef.nativeElement;
+  /** Central method: insert a field tag by replacing text around a node. */
+  private insertFieldAtNode(textNode: Node, before: string, after: string, fieldName: string): void {
+    const fieldEl = this.createFieldEl(fieldName);
+    this.withoutObserver(() => {
+      this.spliceFieldIntoEditor(textNode, before, after, fieldEl);
+    });
+    this.emitTemplate();
   }
 
   private spliceFieldIntoEditor(textNode: Node, before: string, after: string, fieldEl: HTMLElement): void {
@@ -315,116 +282,51 @@ export class TemplateInputComponent implements OnDestroy {
     const afterText = document.createTextNode('\u00A0' + after);
     editor.insertBefore(afterText, fieldEl.nextSibling);
 
-    this.wrapBareTextNodes();
-    this.placeCursorAfterField(fieldEl);
+    wrapBareTextNodes(editor);
+    placeCursorAfterField(fieldEl);
   }
 
-  private createFieldElement(fieldName: string): HTMLElement {
-    const host = document.createElement('app-field-tag');
-    host.setAttribute('data-field', fieldName);
-    host.setAttribute('contenteditable', 'false');
-
-    const compRef = createComponent(FieldTagComponent, {
-      hostElement: host,
-      environmentInjector: this.appRef.injector,
-      elementInjector: this.injector,
-    });
-    compRef.instance.fieldName = fieldName;
-    compRef.instance.startSymbol = this.startSymbol;
-    compRef.instance.endSymbol = this.endSymbol;
-    this.appRef.attachView(compRef.hostView);
-    compRef.changeDetectorRef.detectChanges();
-    this.fieldComponentRefs.push(compRef);
-
-    return host;
+  private createFieldEl(fieldName: string): HTMLElement {
+    return this.fieldRefManager.createFieldElement(fieldName, this.startSymbol, this.endSymbol);
   }
 
-  private placeCursorAfterField(fieldEl: HTMLElement): void {
-    const sel = window.getSelection();
-    if (!sel) return;
-    const next = fieldEl.nextSibling;
-    if (!next) return;
-    const target = next.nodeType === Node.TEXT_NODE ? next : next.firstChild;
-    if (!target) return;
-    this.setCursorAt(target, 1);
-  }
+  // ===================== MutationObserver =====================
 
-  private setCursorAt(node: Node, offset: number): void {
-    const sel = window.getSelection();
-    if (!sel) return;
-    const range = document.createRange();
-    range.setStart(node, offset);
-    range.collapse(true);
-    sel.removeAllRanges();
-    sel.addRange(range);
-  }
+  private setupMutationObserver(): void {
+    this.observer = new MutationObserver((mutations) => {
+      if (this.suppressObserver) return;
 
-  private wrapBareTextNodes(): void {
-    Array.from(this.editorEl.childNodes).forEach((node) => {
-      if (node.nodeType === Node.TEXT_NODE && node.textContent) {
-        const span = document.createElement('span');
-        span.textContent = node.textContent;
-        this.editorEl.replaceChild(span, node);
-      }
-    });
-  }
-
-  private appendText(parent: HTMLElement, text: string): void {
-    if (!text) return;
-    const span = document.createElement('span');
-    span.textContent = text;
-    parent.appendChild(span);
-  }
-
-  // --------------- Private: template extraction & validation ---------------
-
-  private walkNodes(container: Node, parts: TemplatePart[]): void {
-    container.childNodes.forEach((node) => {
-      if (node.nodeType === Node.TEXT_NODE) {
-        const text = node.textContent || '';
-        if (text) parts.push({ type: 'text', value: text });
-      } else if (node instanceof HTMLElement) {
-        if (node.tagName === 'APP-FIELD-TAG') {
-          parts.push({ type: 'field', name: node.getAttribute('data-field') || '' });
-        } else {
-          this.walkNodes(node, parts);
+      let hasStructuralChange = false;
+      for (const mutation of mutations) {
+        for (const node of Array.from(mutation.removedNodes)) {
+          this.fieldRefManager.cleanupRemovedNode(node);
         }
+        if (mutation.type === 'childList') hasStructuralChange = true;
       }
+
+      if (hasStructuralChange) wrapBareTextNodes(this.editorEl);
+      this.emitTemplate();
+    });
+
+    this.observer.observe(this.editorEl, {
+      childList: true,
+      subtree: true,
+      characterData: true,
     });
   }
+
+  private withoutObserver(fn: () => void): void {
+    this.suppressObserver = true;
+    fn();
+    this.suppressObserver = false;
+  }
+
+  // ===================== Template Emission =====================
 
   private emitTemplate(): void {
-    this.templateChange.emit(this.serialize());
-    this.invalidFields = this.detectInvalidFields();
+    const parts = this.extractTemplate();
+    this.templateChange.emit(serializeParts(parts, this.startSymbol, this.endSymbol));
+    this.invalidFields = detectInvalidFields(parts, this.fields, this.startSymbol, this.endSymbol);
     this.invalidFieldsChange.emit(this.invalidFields);
-  }
-
-  private detectInvalidFields(): string[] {
-    const invalid: string[] = [];
-    const regex = this.buildFieldRegex();
-    for (const part of this.extractTemplate()) {
-      if (part.type !== 'text') continue;
-      let match: RegExpExecArray | null;
-      while ((match = regex.exec(part.value)) !== null) {
-        if (!this.fields.includes(match[1])) invalid.push(match[1]);
-      }
-      regex.lastIndex = 0;
-    }
-    return invalid;
-  }
-
-  private buildFieldRegex(): RegExp {
-    const start = this.escapeRegex(this.startSymbol);
-    const end = this.escapeRegex(this.endSymbol);
-    return new RegExp(start + '(.+?)' + end, 'g');
-  }
-
-  private escapeRegex(str: string): string {
-    return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  }
-
-  private destroyAllFieldRefs(): void {
-    this.fieldComponentRefs.forEach((ref) => ref.destroy());
-    this.fieldComponentRefs = [];
   }
 }

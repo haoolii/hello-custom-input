@@ -23,7 +23,7 @@
         *ngFor="let field of filteredFields; let i = index"
         [class.active]="i === activeIndex"
         (mousedown)="$event.preventDefault()"
-        (click)="selectField(field)"
+        (click)="insertFieldFromDropdown(field)"
         (mouseenter)="activeIndex = i"
       >
         <span nz-icon nzType="field-string" nzTheme="outline" class="field-icon"></span>

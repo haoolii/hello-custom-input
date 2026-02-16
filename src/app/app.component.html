@@ -9,6 +9,58 @@
     <div class="info-item"><span class="info-label">模板：</span>{{ settings.template }}</div>
   </section>
 
+  <section class="simulator-section">
+    <label class="section-label">setValue 模擬器</label>
+    <div class="simulator-input-row">
+      <input
+        nz-input
+        placeholder="輸入模板字串，例如：你好 {title}，作者是 {author}"
+        [(ngModel)]="simulatorRawValue"
+        (keydown.enter)="simulateSetValue()"
+      />
+      <button nz-button nzType="primary" (click)="simulateSetValue()">setValue</button>
+    </div>
+    <div class="simulator-editor">
+      <label class="section-label">Template Input 結果</label>
+      <app-template-input
+        #simulatorInput
+        [fields]="fields"
+        [startSymbol]="startSymbol"
+        [endSymbol]="endSymbol"
+        (templateChange)="onSimulatorTemplateChange($event)"
+      />
+    </div>
+    <div class="simulator-output" *ngIf="simulatorOutput">
+      <span class="info-label">serialize() 輸出：</span>{{ simulatorOutput }}
+    </div>
+  </section>
+
+  <section class="simulator-section simple">
+    <label class="section-label">setValue 模擬器 (Simple 版 — 純 textarea)</label>
+    <div class="simulator-input-row">
+      <input
+        nz-input
+        placeholder="輸入模板字串，例如：你好 {title}，作者是 {author}"
+        [(ngModel)]="simpleSimulatorRawValue"
+        (keydown.enter)="simpleSimulateSetValue()"
+      />
+      <button nz-button nzType="primary" (click)="simpleSimulateSetValue()">setValue</button>
+    </div>
+    <div class="simulator-editor">
+      <label class="section-label">Template Input Simple 結果</label>
+      <app-template-input-simple
+        #simulatorSimpleInput
+        [fields]="fields"
+        [startSymbol]="startSymbol"
+        [endSymbol]="endSymbol"
+        (templateChange)="onSimpleSimulatorTemplateChange($event)"
+      />
+    </div>
+    <div class="simulator-output" *ngIf="simpleSimulatorOutput">
+      <span class="info-label">serialize() 輸出：</span>{{ simpleSimulatorOutput }}
+    </div>
+  </section>
+
   <section class="table-section">
     <label class="section-label">Cases</label>
     <nz-table #basicTable [nzData]="cases" [nzShowPagination]="false" nzBordered [nzScroll]="{ x: '900px' }">
